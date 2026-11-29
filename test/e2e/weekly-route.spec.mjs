@@ -115,8 +115,19 @@ for(const mode of ['missing','stale','outage'])test(`${mode} prices prevent a co
  const section=page.locator('#weekly-route'),apply=section.getByRole('button',{name:'Добавить и сравнить',exact:true});
  await expect(section.locator('#weekly-route-status')).toContainText('не хватает свежих цен');
  await expect(apply).toBeDisabled();await expect(section.locator('#weekly-route-total')).toBeEmpty();
+ const gaps=section.locator('#weekly-route-price-gaps');
+ await expect(gaps.locator('summary')).toBeVisible();
+ await expect(gaps.locator('ul').first()).toBeHidden();
+ await gaps.locator('summary').click();
+ if(mode==='stale'||mode==='outage'){
+  await expect(gaps.getByRole('heading')).toHaveText(['Глобус Красногорск','Глобус Медведково']);
+  await expect(gaps.getByRole('listitem')).toHaveCount(20);
+ }else{
+  await expect(gaps.getByRole('heading')).toHaveText(['Глобус Медведково']);
+  await expect(gaps.getByRole('listitem')).toHaveCount(1);
+ }
  state.mode='fresh';await section.getByRole('button',{name:'Проверить цены ещё раз',exact:true}).click();
- await expect(apply).toBeEnabled();await expectNoOverflow(page);
+ await expect(apply).toBeEnabled();await expect(gaps).toBeHidden();await expectNoOverflow(page);
 });
 
 test('only an explicit product selection makes a nine-line basket, keeping quantity and selection across reload',async({page,baseURL})=>{

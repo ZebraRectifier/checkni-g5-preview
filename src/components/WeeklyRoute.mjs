@@ -21,6 +21,9 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
  const intro=el('p','Фарш, гарниры, овощи и молочное. Количество можно менять, ненужные продукты — исключить.');
  const peerAction=el('button');peerAction.type='button';peerAction.className='text-button';peerAction.style.minHeight='44px';
  const status=el('p');status.setAttribute('role','status');status.id='weekly-route-status';
+ const gaps=el('details');gaps.id='weekly-route-price-gaps';gaps.hidden=true;
+ const gapsSummary=el('summary','Каких цен не хватает');gapsSummary.style.minHeight='44px';
+ const gapGroups=el('div');gaps.append(gapsSummary,gapGroups);
  const list=el('div');Object.assign(list.style,{display:'grid',gap:'8px',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,320px),1fr))'});
  const details=el('details'),summary=el('summary',`Состав и количество · ${count} продуктов`);details.id='weekly-route-products';summary.style.minHeight='44px';
  details.open=globalThis.matchMedia?.('(min-width:760px)').matches??true;details.append(summary,list);
@@ -34,7 +37,7 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
  breakfast.append(breakfastText,breakfastAction);
  const draftWarning=el('p','Не удалось сохранить состав и количества шаблона. До перезагрузки можно продолжить.');
  draftWarning.id='weekly-route-draft-warning';draftWarning.hidden=true;draftWarning.setAttribute('role','status');
- panel.append(heading,addressDetails,intro,peerAction,status,breakfast,total,replaceLabel,apply,details,draftWarning,refresh);root.append(open,panel);
+ panel.append(heading,addressDetails,intro,peerAction,status,gaps,breakfast,total,replaceLabel,apply,details,draftWarning,refresh);root.append(open,panel);
  let store=null,peer=null,key='',version=0,opened=false,loading=false,cards=[],peerCards=[],loaded=false,expected=[],applyRejected=false;
  const quantities={},rowNodes=[];let storage;try{storage=globalThis.localStorage;const raw=JSON.parse(storage?.getItem('checkni.weekly-route.quantities.v1')??'{}');for(const p of WEEKLY_BASKET_RECIPE){const q=raw[p.id];if(Number.isInteger(q)&&q>=1&&q<=99)quantities[p.id]=q;}}catch{/* Optional draft storage. */}
  const allIds=WEEKLY_BASKET_RECIPE.map(p=>p.id),selected=new Set(allIds);
@@ -93,21 +96,22 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
   }
   apply.disabled=!ready||applyRejected;
   const missingProductCount=new Set([...a.missingProductIds,...b.missingProductIds]).size;
-  const missing=[];
-  if(peer&&loaded&&!ready){
+  gaps.hidden=!(peer&&loaded&&!loading&&missingProductCount);
+  gapGroups.replaceChildren();
+  if(!gaps.hidden){
    for(const [quote,address] of [[a,store],[b,peer]]){
-    for(const id of quote.missingProductIds){
-     const product=WEEKLY_BASKET_RECIPE.find(p=>p.id===id);
-     if(product)missing.push(`${product.name} — ${address.name}`);
-    }
+    const products=WEEKLY_BASKET_RECIPE.filter(product=>quote.missingProductIds.includes(product.id));
+    if(!products.length)continue;
+    const items=el('ul');
+    items.append(...products.map(product=>el('li',product.name)));
+    gapGroups.append(el('h4',address.name),items);
    }
   }
-  const missingSummary=missing.length?` Например: ${missing.slice(0,2).join('; ')}${missing.length>2?'; и ещё…':'.'}`:'';
   const selectionText=selectedCount<count?`Выбрано ${selectedCount} из ${count} продуктов. `:'';
   status.textContent=applyRejected?'Не удалось применить список. Закрой и открой шаблон, проверь текущую корзину и подтверди замену заново.'
    :!selectedCount?'Выбери хотя бы один продукт.':selectionText+(!peer?'Выбери второй магазин — сравним одинаковые упаковки.':loading?'Проверяем цены двух выбранных магазинов…':ready
    ?(selectedCount<count?`${selectedCount} из ${selectedCount} выбранных позиций шаблона имеют цены свежее часа в обоих магазинах. Наличие не подтверждено.`:`${count} из ${count} цен свежее часа в обоих магазинах. Наличие не подтверждено.`)
-   :!loaded?'Нажми «Проверить цены ещё раз».':'Для выбранных позиций пока не хватает свежих цен: '+missingProductCount+` из ${selectedCount}.${missingSummary} Старые цены не участвуют в сравнении.`);
+   :!loaded?'Нажми «Проверить цены ещё раз».':'Для выбранных позиций пока не хватает свежих цен: '+missingProductCount+` из ${selectedCount}. Старые цены не участвуют в сравнении.`);
   total.textContent=ready?`${store.name}: ${money(a.knownSubtotalMinor)} · ${peer.name}: ${money(b.knownSubtotalMinor)}`:'';
   const linesById=new Map(a.lines.map(line=>[line.product.id,line]));
   for(const [i,p] of WEEKLY_BASKET_RECIPE.entries()){
