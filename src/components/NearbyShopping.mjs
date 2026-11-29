@@ -1,6 +1,7 @@
 import{createStoreGeolocation}from'../runtime/storeGeolocation.mjs';
 import{NEARBY_RADIUS_KM,nearbyGroceryMatches}from'../intelligence/nearbyShopping.mjs';
 import{createNearbyShoppingPort}from'../ports/nearbyShoppingPort.mjs';
+import{SHOPPING_LANDMARKS}from'../data/shoppingLocations.mjs';
 
 const cityCentres=new Map([
   ['москва',{label:'Москва',lat:55.7558,lon:37.6176}],
@@ -173,7 +174,16 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
         response={kind:'results',candidates:matches.map(row=>({
           label:row.address,lat:row.lat,lon:row.lon,region:city.region,precision:'house'
         }))};
-      }else response=await port.address(query);
+      }else {
+        const normalized=addressWords(query).join(' ');
+        const landmark=SHOPPING_LANDMARKS.find(point=>{
+          const name=addressWords(point.name).join(' ');
+          return normalized===name || normalized===name.replace(/^станция /u,'');
+        });
+        response=landmark
+          ? {kind:'results',candidates:[{...landmark,label:landmark.name,precision:'landmark'}]}
+          : await port.address(query);
+      }
     }catch{response={kind:'unavailable',candidates:[]};}
     if(token!==version){addressButton.disabled=false;return;}addressButton.disabled=false;
     if(input.value.trim()!==query){status.textContent='Адрес изменён. Нажми «Найти адрес», чтобы проверить новый.';return;}
