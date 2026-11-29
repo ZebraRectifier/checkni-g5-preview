@@ -24,6 +24,15 @@ test('confirmed METRO points open and retain their own pickup catalogue', async 
     await expect(page.locator('#pixel-storefront')).toContainText(visibleAddress);
   }
 });
+test('Zavety Ilyicha station opens nearby stores without the geocoder',async({page})=>{
+  await isolate(page);
+  await page.goto('/?comparison=observed&catalog=retail#shop');
+  await page.locator('#nearby-address').fill('Заветы Ильича');
+  await page.locator('#nearby-address-search').click();
+  await page.locator('#nearby-address-candidates').getByRole('button',{name:/станция Заветы Ильича/u}).click();
+  await expect(page.locator('#nearby-results article').first()).toBeVisible();
+});
+
 test('Moscow shows nearby stores directly and an unmatched address offers recovery', async ({page}) => {
   await isolate(page);
   await page.route('**/functions/v1/nearby-address', route => route.fulfill({json:{version:1,candidates:[]}}));
