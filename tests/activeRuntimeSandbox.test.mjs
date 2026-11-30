@@ -8,7 +8,7 @@ import {prepareCiRuntime, writeCiOutputs, TRUSTED_TEST_REPOSITORY,
   MUTABLE_PUBLIC_DATA_FILES} from '../tools/browser-release/prepare-ci-runtime.mjs';
 import {digest, mime} from '../tools/browser-release/verify.mjs';
 
-async function fixture(t, {active = true, coordinateEvidence = false, workflowFixtures = false} = {}) {
+async function fixture(t, {active = true, coordinateEvidence = false, regionalEvidence = false, workflowFixtures = false} = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'checkni-ci-sandbox-tests-'));
   t.after(async () => {
     const resolved = await fs.realpath(base);
@@ -32,15 +32,26 @@ async function fixture(t, {active = true, coordinateEvidence = false, workflowFi
   await write('test/e2e/reference-v13/linux/fixture.png', Buffer.from([0, 1, 2, 255]));
   await write('artifacts/nearby-shopping/catalog-geography-joins-20261024.json', '{"verifiedJoins":[]}\n');
   if (coordinateEvidence) await write('evidence/magnit-nearby-20261107/source-manifest.json', '{"pinned":true}\n');
+  if (regionalEvidence) {
+    const dir='evidence/regional-coverage-20261108';
+    const lineage=['evidence/regions-20261107/source-manifest.json','evidence/maria-ra-novosibirsk-20261107/summary.json',
+      'evidence/lenta-kazan-20261108/receipt.json','evidence/lenta-yekaterinburg-20261108/receipt.json'];
+    for (const file of lineage) await write(file,'{"pinned":true}');
+    await write(dir+'/coverage.json', JSON.stringify({lineage}));
+    await write(dir+'/validate.mjs', `import fs from 'node:fs';import assert from 'node:assert/strict';
+const receipt=JSON.parse(fs.readFileSync(new URL('./coverage.json',import.meta.url)));
+for(const f of receipt.lineage)assert.equal(JSON.parse(fs.readFileSync(f)).pinned,true);`);
+    await write(dir+'/unrequested.json','{}');
+  }
   if (workflowFixtures) {
-    for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication']) {
+    for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication', 'live-retail-smoke']) {
       await write(`.github/workflows/${name}.yml`, `name: pinned ${name}\n`);
     }
     await write('.github/workflows/unrelated.yml', 'name: not a test dependency\n');
     await write('.github/unrelated.json', '{"mustNotCopy":true}\n');
     await write('tests/publicationFixture.test.mjs', `import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication']) {
+for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication', 'live-retail-smoke']) {
   assert.equal(await readFile(new URL('../.github/workflows/'+name+'.yml', import.meta.url), 'utf8'), 'name: pinned '+name+'\\n');
 }
 `);
@@ -105,9 +116,18 @@ test('coordinate evidence is pinned to the tested commit without exporting unrel
   await assert.rejects(fs.stat(path.join(result.root, 'evidence/unrelated.json')), {code: 'ENOENT'});
 });
 
+test('five-city validator runs from pinned support with every required lineage receipt', async t => {
+  const f = await fixture(t, {regionalEvidence: true});
+  await f.write('evidence/regional-coverage-20261108/coverage.json','{}');
+  await f.write('evidence/lenta-kazan-20261108/receipt.json','{"pinned":false}');
+  const result = await prepareCiRuntime({...f, ciOnly: true});
+  execFileSync(process.execPath, ['evidence/regional-coverage-20261108/validate.mjs'], {cwd: result.root});
+  await assert.rejects(fs.stat(path.join(result.root,'evidence/regional-coverage-20261108/unrequested.json')),{code:'ENOENT'});
+});
+
 test('publication contract tests can read only pinned workflow fixtures inside the active sandbox', async t => {
   const f = await fixture(t, {workflowFixtures: true});
-  for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication']) {
+  for (const name of ['okey-public-data', 'pyaterochka-public-data', 'pages-publication', 'live-retail-smoke']) {
     await f.write(`.github/workflows/${name}.yml`, `name: changed live ${name}\n`);
   }
   const before = f.git('status', '--porcelain');

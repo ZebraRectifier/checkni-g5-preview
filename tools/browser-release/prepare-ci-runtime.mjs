@@ -15,8 +15,15 @@ const SUPPORT_PATHS = ['test', 'tests', 'tools', 'package.json', 'package-lock.j
   // Publication-contract tests read these as fixtures from the same pinned
   // test commit. Never substitute the current checkout's workflows.
   '.github/workflows/okey-public-data.yml', '.github/workflows/pyaterochka-public-data.yml',
-  '.github/workflows/pages-publication.yml',
+  '.github/workflows/pages-publication.yml', '.github/workflows/live-retail-smoke.yml',
   'artifacts/nearby-shopping/catalog-geography-joins-20261024.json',
+  // Five-city coverage is checked before feed reservation. Its executable,
+  // report and lineage receipts must travel with the same pinned test commit.
+  'evidence/regional-coverage-20261108/validate.mjs',
+  'evidence/regional-coverage-20261108/coverage.json',
+  'evidence/regions-20261107/source-manifest.json',
+  'evidence/lenta-kazan-20261108/receipt.json',
+  'evidence/lenta-yekaterinburg-20261108/receipt.json',
   'evidence/magnit-nearby-20261107',
   'evidence/magnit-kazan-pilot-20261108/address-evidence.json',
   'evidence/magnit-kazan-pilot-20261108/validate.mjs',
