@@ -1,7 +1,7 @@
 name: Pyaterochka verified city promotions
 on:
   pull_request:
-    paths: ['tools/pyaterochka-public-catalog/**', 'tools/browser-release/advance-feed-base.mjs', 'tests/feedBaseAdvance.test.mjs', 'src/observations/pyaterochkaPublishedPromotions.mjs', 'tests/pyaterochka*.test.mjs', 'tests/fixtures/pyaterochka-public/**', '.github/workflows/pyaterochka-public-data.yml']
+    paths: ['tools/browser-release/prepare-ci-runtime.mjs', 'tests/activeRuntimeSandbox.test.mjs', 'tools/pyaterochka-public-catalog/**', 'tools/browser-release/advance-feed-base.mjs', 'tests/feedBaseAdvance.test.mjs', 'src/observations/pyaterochkaPublishedPromotions.mjs', 'tests/pyaterochka*.test.mjs', 'tests/fixtures/pyaterochka-public/**', '.github/workflows/pyaterochka-public-data.yml']
   push:
     branches: [main]
     paths: ['tools/pyaterochka-public-catalog/**', 'tools/browser-release/advance-feed-base.mjs', 'src/observations/pyaterochkaPublishedPromotions.mjs', '.github/workflows/pyaterochka-public-data.yml']
@@ -27,6 +27,18 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: node --test tests/dataPublication.test.mjs tests/feedBaseAdvance.test.mjs tests/pyaterochkaPublishedPromotions.test.mjs tests/pyaterochkaShopping.test.mjs
+      # Reproduce the scheduled preflight on pull requests, before any write or source access.
+      - name: Verify pinned runtime preparation
+        if: github.event_name == 'pull_request'
+        run: node --test tests/activeRuntimeSandbox.test.mjs tests/immutableReleaseManifest.test.mjs
+      - name: Prepare the pinned publication test checkout
+        id: pr_preflight
+        if: github.event_name == 'pull_request'
+        run: node tools/browser-release/prepare-ci-runtime.mjs --ci-only
+      - name: Run the pinned Node contracts before merge
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ steps.pr_preflight.outputs.workspace }}
+        run: node --test tests/*.test.mjs
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: verify
