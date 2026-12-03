@@ -1,16 +1,9 @@
 name: Perekrestok Live Smoke
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "index.html"
-      - "tools/live-retail-smoke-contract.mjs"
-      - "tests/live-retail-smoke-contract.test.mjs"
-      - "src/ports/retailCatalogPort.mjs"
-      - "deployment.json"
-      - ".github/workflows/perekrestok-live-smoke.yml"
-      - ".github/workflows/live-retail-smoke.yml"
+  workflow_run:
+    workflows: ["Publish verified Pages tree"]
+    types: [completed]
   pull_request:
     paths:
       - ".github/workflows/perekrestok-live-smoke.yml"
@@ -21,13 +14,17 @@ on:
 permissions:
   contents: read
 
+env:
+  CHECKNI_PUBLISHED_SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   smoke-contract:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ env.CHECKNI_PUBLISHED_SHA }}
       - run: node --test tests/live-retail-smoke-contract.test.mjs
   perekrestok-live:
     if: github.event_name != 'pull_request'
@@ -36,6 +33,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CHECKNI_PUBLISHED_SHA }}
 
       - name: Install browser driver
         shell: bash
@@ -102,10 +101,10 @@ jobs:
             const { pinnedLiveRuntimeProof } = await import("./tools/live-retail-smoke-contract.mjs");
             const runtime = await pinnedLiveRuntimeProof({
               baseUrl: "https://zebrarectifier.github.io/checkni-g5-preview/",
-              files: ["src/app.mjs", "src/components/ProductCard.mjs", "src/ports/retailCatalogPort.mjs", "src/catalog/reviewedRetailBasket.mjs", "src/catalog/perekrestokReviewedList.mjs", "src/catalog/sourceScopedRetailList.mjs", "src/catalog/sourceCatalogListAdmission.mjs", "src/data/metroMoscowRegionStores.mjs"]
+              files: ["src/app.mjs", "src/components/ProductCard.mjs", "src/ports/retailCatalogPort.mjs", "src/catalog/reviewedRetailBasket.mjs", "src/catalog/perekrestokReviewedList.mjs", "src/catalog/sourceScopedRetailList.mjs", "src/data/metroMoscowRegionStores.mjs"]
             });
             const runtimePrefix = "./" + runtime.prefix;
-            const {createRetailCatalogClient,normalizeRetailCategory} = await import(runtimePrefix + "src/ports/retailCatalogPort.mjs");
+            const {createRetailCatalogClient,normalizeRetailCategory,catalogNoteFor} = await import(runtimePrefix + "src/ports/retailCatalogPort.mjs");
             const definition = createRetailCatalogClient({retailerId:"perekrestok"}).definition;
             const browser = await chromium.launch({
               headless: true,
@@ -126,7 +125,7 @@ jobs:
               const text = await storeFacts(page.locator("#retail-store-card-perekrestok"))
                 .catch(() => "");
               if (
-                text.includes("Перекрёсток · Доставка · Москва")
+                text.includes(definition.displayName + " · " + definition.scopeLabel)
                 && text.includes("Каталог выбранного адреса")
                 && await page.locator('script[type="module"][src$="/src/app.mjs"]').getAttribute("src") === runtimePrefix + "src/app.mjs"
                 && await runtime.matchesPublished(attempt)
@@ -265,7 +264,6 @@ jobs:
             // Use the actual immutable manual-list contract. A source SKU is
             // not a canonical equivalent and does not establish a cheaper store.
             const { getReviewedRetailBasketProduct } = await import(runtimePrefix + "src/catalog/reviewedRetailBasket.mjs");
-            const { sourceCatalogListSelection, SOURCE_CATALOG_LIST_MAX_AGE_MS } = await import(runtimePrefix + "src/catalog/sourceCatalogListAdmission.mjs");
             const prefix = "retail:perekrestok:perekrestok-yandex-3186917:";
             const cardId = await card.getAttribute("data-product-id");
             assert(cardId?.startsWith(prefix), "Unexpected delivery context");
@@ -273,26 +271,28 @@ jobs:
             const lookup = await createRetailCatalogClient({ retailerId:"perekrestok" }).bySourceProductIds([sourceId]);
             const item = lookup.kind === "catalog" ? lookup.products.find(row => row.id === cardId) : null;
             assert(item, "Exact saved catalogue card unavailable for manual-list verification");
-            const identity = getReviewedRetailBasketProduct(item);
-            const allowed = Boolean(identity && item.basketProductId === identity.id);
+            const reviewed = getReviewedRetailBasketProduct(item);
+            const note = catalogNoteFor(item);
+            const identity = reviewed && reviewed.id === item.basketProductId ? reviewed : note;
+            const allowed = Boolean(identity);
             const add = card.locator(".add-button");
             assert(await add.isDisabled() === !allowed,
               "Delivery add action must follow pinned identity/scope/freshness admission");
             assert(await card.locator(".product-observed-at").getAttribute("datetime") === item.observedAt,
               "Delivery card observation date differs from the exact source row");
-            if (item.sourceListOnly) {
-              assert(allowed && identity.id === cardId, "Source-scoped list item lost its original store/SKU identity");
-              assert(sourceCatalogListSelection(item, { nowMs: Date.parse(item.observedAt) + SOURCE_CATALOG_LIST_MAX_AGE_MS }) === null,
-                "Expired source observation must not grant manual-list admission");
-              assert(sourceCatalogListSelection(JSON.parse(JSON.stringify(item))) === null,
-                "Saved JSON must not recreate source admission or a comparison offer");
+            if (note) {
+              assert(!item.basketProductId && note.id === "list:" + cardId
+                && note.name === item.name && note.unit === item.unit,
+                "Manual note must retain the displayed SKU and unit");
+              assert(Object.keys(note).sort().join(",") === "id,name,unit" && catalogNoteFor({...item}) === null,
+                "Only an admitted catalog card may supply a price-free note");
             }
             if (allowed) {
               await add.click();
               await page.waitForFunction(id => JSON.parse(localStorage.getItem("checkni.surface.basket.v1") ?? "[]")
                 .some(row => row.id === id && row.quantity === 1), identity.id, { timeout: 5000 });
               const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("checkni.surface.basket.v1") ?? "[]"));
-              assert(saved.length === 1 && saved[0].id === identity.id && saved[0].name === identity.name,
+              assert(saved.length === 1 && saved[0].id === identity.id && saved[0].name === identity.name && saved[0].unit === identity.unit,
                 "Manual list must keep the exact admitted item");
               assert(Object.keys(saved[0]).sort().join(",") === "id,name,quantity,unit",
                 "Manual list must not persist an observation price as a comparison offer");

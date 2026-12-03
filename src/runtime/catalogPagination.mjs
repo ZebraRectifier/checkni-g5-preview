@@ -15,9 +15,9 @@ export function catalogPageProgress(result, fallbackSize = 0) {
   return Object.freeze({ raw, admitted, filtered: raw > 0 && admitted === 0 });
 }
 
-export function canLoadMoreCatalogPage({ progress, pageLimit, nextOffset, offset = 0, expectedCount = 0 }) {
+export function canLoadMoreCatalogPage({ progress, pageLimit, nextOffset, offset = 0, expectedCount = 0, allowFiltered = false }) {
   const hasNextPage = expectedCount > 0
     ? progress.raw > 0 && nextOffset < expectedCount
-    : progress.admitted > 0 && progress.raw === pageLimit;
+    : (allowFiltered || progress.admitted > 0) && progress.raw === pageLimit;
   return nextOffset > offset && nextOffset <= 10_000 && hasNextPage;
 }
