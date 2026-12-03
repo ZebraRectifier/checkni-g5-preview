@@ -41,8 +41,8 @@ test('an incomplete single-store Hory draft keeps missing needs through explicit
  });
  await page.goto('/?comparison=observed&catalog=retail#shop');
  const address=await page.locator('#magnit-store-address option[value="503695"]').textContent();
- if (await page.locator(".pixel-directory-search:not([open])").count()) await page.getByText("Поиск по сетям и адресам", {exact:true}).click();
- await page.locator('#pixel-store-search').fill(address);await page.locator('#pixel-store-address-results [data-store-id="503695"]').click();
+ await page.locator('#retail-store-card-magnit').click();
+ await page.locator('#magnit-store-picker input[type=search]').fill(address);await page.locator('#pixel-address-chooser [data-store-id="503695"]').click();
  await expect(page.locator('#pixel-storefront')).toBeVisible();await openHory(page);
  const send=async text=>{await page.locator('#basket-proposal-input').fill(text);await page.locator('#basket-proposal-submit').click();};
  await send('Собери недорогую корзину на 5 дней для 4 человек до 8000 рублей');
@@ -53,7 +53,7 @@ test('an incomplete single-store Hory draft keeps missing needs through explicit
  const request=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('checkni.guided-comparison-request.v1')));
  const pending=await request();expect(pending.version).toBe(3);expect(pending.scopes).toHaveLength(1);expect(pending.unresolvedGroupKeys.length).toBeGreaterThan(0);
  await page.reload();await expect(page.locator('#basket-content')).toContainText('в исходном подборе ещё');
- await expect(page.locator('#compare-basket')).toBeEnabled();await page.locator('#compare-basket').click();
+ await expect(page.locator('#compare-basket')).toHaveText('Сравнить Магнит и Перекрёсток');await page.locator('#compare-basket').click();
  await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);await expect(page.locator('#comparison-output')).toContainText('В исходном подборе ещё');
  expect((await request()).version).toBe(2);expect((await request()).unresolvedGroupKeys).toEqual(pending.unresolvedGroupKeys);
  await page.locator('.basket-row').getByRole('button',{name:/Увеличить количество/}).click();await page.reload();
@@ -61,7 +61,7 @@ test('an incomplete single-store Hory draft keeps missing needs through explicit
  expect((await request()).unresolvedGroupKeys).toEqual(pending.unresolvedGroupKeys);
  await page.locator('#basket-content').getByRole('button',{name:'Оставить только найденное'}).click();
  expect(await request()).toBeNull();await expect(page.locator('.basket-row')).toHaveCount(1);
- await page.locator('#compare-basket').click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);expect((await request()).unresolvedGroupKeys).toEqual([]);
+ await page.getByRole('button',{name:'Сравнить также с Перекрёстком'}).click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);expect((await request()).unresolvedGroupKeys).toEqual([]);
  expect(ai).toBe(0);expect(errors).toEqual([]);
 });
 test('manual reviewed products from both networks add and survive edits, Back and reload without AI',async({page,context})=>{
@@ -78,9 +78,9 @@ test('manual reviewed products from both networks add and survive edits, Back an
   return r.fulfill({json:rows.filter(p=>p.store_id===store&&(!ids||ids.includes(p.source_product_id))&&(!name||p.name.toLowerCase().includes(name))).slice(0,Number(q.get('limit')??40))});
  });
  await page.goto('/?comparison=observed&catalog=retail#shop');const address=await page.locator('#magnit-store-address option[value="503695"]').textContent();
- if (await page.locator(".pixel-directory-search:not([open])").count()) await page.getByText("Поиск по сетям и адресам", {exact:true}).click();
- await page.locator('#pixel-store-search').fill(address.replace(/^(?:Москва|МО) · /u,''));
- await page.locator('#pixel-store-address-results [data-store-id="503695"]').click();
+ await page.locator('#retail-store-card-magnit').click();
+ await page.locator('#magnit-store-picker input[type=search]').fill(address.replace(/^(?:Москва|МО) · /u,''));
+ await page.locator('#pixel-address-chooser [data-store-id="503695"]').click();
  await expect(page.locator('#pixel-storefront')).toBeVisible();
  const search=async text=>{await page.locator('#product-search').fill(text);await page.locator('#product-search').press('Enter');};
  await search('банан');
@@ -98,8 +98,8 @@ test('manual reviewed products from both networks add and survive edits, Back an
  await expect(page.locator('.basket-summary')).not.toContainText('шт.');
  await expect(page.locator('#basket-dock-copy')).toHaveText('2 поз.');
  expect(await page.evaluate(()=>localStorage.getItem('checkni.guided-comparison-request.v1'))).toBeNull();
- await expect(page.locator('#compare-basket')).toHaveText('Сравнить Магнит и Перекрёсток');
- await page.locator('#compare-basket').click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
+ await expect(page.getByRole('region',{name:'Адреса для сравнения'}).locator('li')).toHaveCount(1);
+ await page.getByRole('button',{name:'Сравнить также с Перекрёстком'}).click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
  await expect(page.locator('#comparison-output')).toContainText('Доставка и сборы не включены');
  const selectedDelivery=page.locator('.saved-catalog-variant').filter({hasText:'Перекрёсток'});await selectedDelivery.locator('summary').click();
  await expect(selectedDelivery.locator('tbody')).toContainText('Медальон');
@@ -127,7 +127,8 @@ test('manual reviewed products from both networks add and survive edits, Back an
 
 test('manual twenty-egg pack is compared with two ten-egg delivery packs without AI',async({page,context})=>{
  const {rows:retained}=JSON.parse(await readFile(new URL('../../tests/fixtures/weekly-retail/magnit-eggs-777885-20261102.json',import.meta.url),'utf8'));
- const source=retained.map(row=>({...row,retailer_id:'magnit',store_id:'magnit-777885',store_name:'Магнит · г Москва, ул Большая Татарская, д 36',
+ const source=retained.map(row=>({...row,location_label:'г Москва, ул Большая Татарская, д 36',scope_binding:'public-store-product-page',
+   binding_id:'magnit-shopcode-777885',scope_evidence_url:row.product_url,retailer_id:'magnit',store_id:'magnit-777885',store_name:'Магнит · г Москва, ул Большая Татарская, д 36',
    locality_id:'city-moscow',locality_name:'Москва',currency:'RUB',availability:'unknown',price_condition:'public-online',source_url:row.product_url}));
  const dataset=[...rows,...source];let ai=0;
  await context.route('**/*',r=>['127.0.0.1','localhost'].includes(new URL(r.request().url()).hostname)?r.continue():r.abort());
@@ -140,14 +141,14 @@ test('manual twenty-egg pack is compared with two ten-egg delivery packs without
    return r.fulfill({json:dataset.filter(p=>p.store_id===store&&(!ids||ids.includes(p.source_product_id))&&(!name||p.name.toLowerCase().includes(name))).slice(0,Number(q.get('limit')??40))});
  });
  await page.goto('/?comparison=observed&catalog=retail#shop');const address=await page.locator('#magnit-store-address option[value="777885"]').textContent();
- if (await page.locator(".pixel-directory-search:not([open])").count()) await page.getByText("Поиск по сетям и адресам", {exact:true}).click();
- await page.locator('#pixel-store-search').fill(address.replace(/^(?:Москва|МО) · /u,''));
- await page.locator('#pixel-store-address-results [data-store-id="777885"]').click();
+ await page.locator('#retail-store-card-magnit').click();
+ await page.locator('#magnit-store-picker input[type=search]').fill(address.replace(/^(?:Москва|МО) · /u,''));
+ await page.locator('#pixel-address-chooser [data-store-id="777885"]').click();
  await expect(page.locator('#pixel-storefront')).toBeVisible();
  await page.locator('#product-search').fill('яйц');await page.locator('#product-search').press('Enter');
  await page.locator('.product-card[data-product-id="retail:magnit:magnit-777885:1000219622"] .add-button').click();
  await openBasket(page);await expect(page.locator('.basket-row')).toContainText('20 шт');
- await page.locator('#compare-basket').click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
+ await page.getByRole('button',{name:'Сравнить также с Перекрёстком'}).click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
  const delivery=page.locator('.saved-catalog-variant').filter({hasText:'Перекрёсток'});await delivery.locator('summary').click();
  await expect(delivery.locator('tbody tr')).toContainText('2 × 10 шт');
  const sourceQuote=page.locator('.saved-catalog-variant').filter({hasText:'Магнит'});await sourceQuote.locator('summary').click();
@@ -171,9 +172,9 @@ test('explicit Magnit storefront keeps reviewed canonical milk in the two-networ
  });
  await page.goto('/?comparison=observed&catalog=retail#shop');
  const address=await page.locator('#magnit-store-address option[value="503695"]').textContent();
- if (await page.locator(".pixel-directory-search:not([open])").count()) await page.getByText("Поиск по сетям и адресам", {exact:true}).click();
- await page.locator('#pixel-store-search').fill(address.replace(/^(?:Москва|МО) · /u,''));
- await page.locator('#pixel-store-address-results [data-store-id="503695"]').click();
+ await page.locator('#retail-store-card-magnit').click();
+ await page.locator('#magnit-store-picker input[type=search]').fill(address.replace(/^(?:Москва|МО) · /u,''));
+ await page.locator('#pixel-address-chooser [data-store-id="503695"]').click();
  await page.locator('#product-search').fill('молоко');await page.locator('#product-search').press('Enter');
  const milkCard=page.locator('.product-card[data-product-id="retail:magnit:magnit-503695:1899800733"]');
  await milkCard.locator('.add-button').click();await expect(milkCard.locator('.pixel-quantity')).toHaveText('1');
@@ -181,9 +182,10 @@ test('explicit Magnit storefront keeps reviewed canonical milk in the two-networ
  await milkCard.locator('.pixel-remove-one').click();await expect(milkCard.locator('.pixel-quantity')).toHaveText('1');
  await openBasket(page);await expect(page.locator('.basket-row')).toHaveCount(1);
  expect((await page.evaluate(()=>JSON.parse(localStorage.getItem('checkni.surface.basket.v1'))))[0].id).toBe('retail:magnit:magnit-503695:1899800733');
- await expect(page.locator('#compare-basket')).toHaveText('Сравнить Магнит и Перекрёсток');
+ await expect(page.getByRole('region',{name:'Адреса для сравнения'}).locator('li')).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'Сравнить также с Перекрёстком'})).toBeVisible();
  await page.locator('.basket-row').getByRole('button',{name:/Увеличить количество/}).click();
- await page.locator('#compare-basket').click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
+ await page.getByRole('button',{name:'Сравнить также с Перекрёстком'}).click();await expect(page.locator('.saved-catalog-variant')).toHaveCount(2);
  const request=await page.evaluate(()=>JSON.parse(localStorage.getItem('checkni.guided-comparison-request.v1')));
  expect(request.scopes[0].storeId).toBe('magnit-503695');expect(request.bindings[0].sourceProductId).toBe('1899800733');
  const selected=page.locator('.saved-catalog-variant').filter({hasText:'Магнит'});await selected.locator('summary').click();

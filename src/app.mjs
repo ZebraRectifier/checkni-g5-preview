@@ -1,3 +1,4 @@
+import {catalogNoteFor} from './ports/retailCatalogPort.mjs';
 import {sourceScopedRetailListSelection} from './catalog/sourceScopedRetailList.mjs';
 import {prepareManualCatalogComparison} from './runtime/manualCatalogComparison.mjs';
 import {createGuidedComparisonStore,createGuidedComparisonRequest,GUIDED_BASKET_COMPARISON_KEY} from './state/guidedBasketComparison.mjs';
@@ -272,6 +273,40 @@ const budgetPlannerHints = buildSnapshotPriceHints();
 const weeklyRetailCatalog=createWeeklyRetailCatalogPort();
 const savedGuidedComparisonStore=createGuidedComparisonStore();
 let savedCatalogComparison=null,savedCatalogComparisonVersion=0,savedCatalogComparisonTimer=null;
+// Keep only the comparison gate / exact retailer IDs across reload, never the user's location.
+const PLACE_COMPARISON_KEY = 'checkni:place-comparison:v1';
+function readPlaceComparison() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(PLACE_COMPARISON_KEY));
+    if (value === null || (value && typeof value === 'object' && !Array.isArray(value)
+      && !Object.keys(value).length)) return value;
+    if (createSelectedStoreScope(value).valid) return value;
+  } catch { /* A fresh tab uses the existing default flow. */ }
+  return null;
+}
+let placeComparison = publicRetailCatalogMode ? readPlaceComparison() : null;
+const placeNeedsStore = () => placeComparison !== null && !Object.keys(placeComparison).length;
+function setPlaceComparison(selection) {
+  placeComparison = selection;
+  try { sessionStorage.setItem(PLACE_COMPARISON_KEY, JSON.stringify(selection)); }
+  catch { /* This document still refuses to use the previous scope. */ }
+}
+function activeGuidedComparison() {
+  if (placeNeedsStore()) return null;
+  const request = savedGuidedComparisonStore.read();
+  if (placeComparison === null) return request;
+  // A saved request from another tab cannot replace a freshly chosen store.
+  return request?.scopes.some(scope=>scope.retailerId==='magnit'
+    && scope.storeId==='magnit-'+placeComparison.magnit) ? request : null;
+}
+function customerPlaceChanged({ unconfirmedRemoval = false } = {}) {
+  if (unconfirmedRemoval && placeComparison === null) return;
+  setPlaceComparison({});
+  savedGuidedComparisonStore.clear();
+  comparedGlobusStore = null;
+  comparisonAddressChanged();
+  renderRetailBrowser();
+}
 function invalidateSavedCatalogComparison() {
   savedCatalogComparison=null;savedCatalogComparisonVersion++;clearTimeout(savedCatalogComparisonTimer);
 }
@@ -281,20 +316,21 @@ function rememberGuidedBasketComparison(record) {
   invalidateSavedCatalogComparison();comparisonFlow.invalidate();renderBasket();
 }
 function savedGuidedComparisonDescription() {
-  const request=publicRetailCatalogMode?savedGuidedComparisonStore.read():null;
+  const request=publicRetailCatalogMode?activeGuidedComparison():null;
   if(!request)return null;
   const scopes=savedComparisonScopes(request);if(!scopes)return null;
   return {names:scopes.map(scope=>savedComparisonStoreLabel(scope)+' · '+scope.storeAddress),saved:savedGuidedComparisonStore.status().saved,pending:request.unresolvedGroupKeys.length};
 }
-function currentManualCatalogComparison() {
-  if(!publicRetailCatalogMode)return null;
-  const saved=savedGuidedComparisonStore.read();
-  if(saved&&![2,3].includes(saved.version))return null;
+function currentManualCatalogComparison({ offerPair = false } = {}) {
+  if(!publicRetailCatalogMode||placeNeedsStore()||(placeComparison!==null&&!placeComparison.magnit))return null;
+  const saved=activeGuidedComparison();
+  // Only a previously confirmed pair can supply a second retailer.
+  if ((!saved && !offerPair) || (saved && ![2,3].includes(saved.version))) return null;
   return prepareManualCatalogComparison(basket.getSnapshot(),{
     pinnedMagnitStoreId:saved?.scopes.find(scope=>scope.retailerId==='magnit')?.storeId,
     unresolvedGroupKeys:saved?.unresolvedGroupKeys??[],
-    magnitStoreId:retailSurfaceStage==='store'&&retailBrowserState.retailerId==='magnit'
-      ?'magnit-'+selectedMagnitStore.shopCode:null
+    magnitStoreId:placeComparison?.magnit?'magnit-'+placeComparison.magnit
+      :retailSurfaceStage==='store'&&retailBrowserState.retailerId==='magnit'?'magnit-'+selectedMagnitStore.shopCode:null
   });
 }
 function chooseManualMagnitCatalogue() {
@@ -305,8 +341,8 @@ function chooseManualMagnitCatalogue() {
   if(card)card.click();
   else showToast('Выбор Магнита временно недоступен. Корзина сохранена.');
 }
-function startManualCatalogComparison() {
-  const candidate=currentManualCatalogComparison();
+function startManualCatalogComparison({ offerPair = false } = {}) {
+  const candidate=currentManualCatalogComparison({ offerPair });
   if(candidate?.kind!=='ready'){renderBasket();return;}
   const written=savedGuidedComparisonStore.write(candidate.request);
   if(!written.ok){showToast('Не удалось подготовить сравнение. Список сохранён.');return;}
@@ -314,7 +350,7 @@ function startManualCatalogComparison() {
   void compareSavedGuidedBasket();
 }
 async function compareSavedGuidedBasket() {
-  const items=basket.getSnapshot();let request=savedGuidedComparisonStore.read();
+  const items=basket.getSnapshot();let request=activeGuidedComparison();
   if(!request)return;
   if(request.version===2){const candidate=currentManualCatalogComparison();
     if(candidate?.kind!=='ready'){renderBasket();return;}
@@ -327,7 +363,7 @@ async function compareSavedGuidedBasket() {
   try {result=await loadSavedGuidedComparison(request,items,{catalog:weeklyRetailCatalog,memory:basketProposalFlow.getConversation()});}
   catch {result={kind:'unavailable'};}
   if(token!==savedCatalogComparisonVersion||signature!==JSON.stringify(basket.getSnapshot())
-    ||requestKey!==JSON.stringify(savedGuidedComparisonStore.read()))return;
+    ||requestKey!==JSON.stringify(activeGuidedComparison()))return;
   savedCatalogComparison={status:'ready',signature,requestKey,result};renderComparisonState({focusResult:true});
   const expirations=(result.drafts??[]).flatMap(d=>d.rows).filter(row=>row.card)
     .map(row=>Date.parse(row.card.observedAt)+3600001-Date.now()).filter(delay=>Number.isFinite(delay)&&delay>0);
@@ -377,7 +413,7 @@ const basketProposalFlow = createShoppingConversationFlow({
           || scope.storeId !== `globus-store-${store.officialStoreId}`) return false;
       selectedGlobusStore = store; comparedGlobusStore = null;
       retailSurfaceStage = 'store';
-      comparisonAddressChanged({ guidedStoreId: store.officialStoreId });
+      comparisonAddressChanged({ guidedStoreId: store.officialStoreId, exactSelection: {globus:store.officialStoreId} });
       retailBrowserRequestVersion += 1; catalogRequestVersion += 1;
       pendingCatalogSearch = null; activeQuery = ''; elements.searchInput.value = ''; elements.clearSearch.hidden = true;
       retailBrowserState = { retailerId: 'globus', status: 'idle', path: [], categories: [], rootProductCount: null };
@@ -470,7 +506,7 @@ let selectedGlobusStore = resolveGlobusMoscowRegionStore(history.state?.checkniG
 let guidedComparisonStoreId = history.state?.checkniGuidedComparisonStoreId === selectedGlobusStore.officialStoreId
   ? selectedGlobusStore.officialStoreId : null;
 let comparedGlobusStore = resolveGlobusComparisonPeer(selectedGlobusStore.officialStoreId,
-  history.state?.checkniGlobusCompareStoreId);
+  placeComparison === null ? history.state?.checkniGlobusCompareStoreId : placeComparison.globusCompare);
 let globusStorePicker = null;
 let weeklyRoute = null;
 let storesSection = null;
@@ -480,11 +516,13 @@ const selectedAddressComparisonPort = typeof comparisonPorts.createSelectedAddre
   ? comparisonPorts.createSelectedAddressComparisonPort(currentComparisonStoreScope) : null;
 
 function currentComparisonStoreScope() {
+  if (placeComparison !== null) return createSelectedStoreScope(placeComparison);
   if (comparisonAddressMode === "live-example") return createLiveExampleStoreScope();
   if (guidedComparisonStoreId === selectedGlobusStore.officialStoreId) return createSelectedStoreScope({ globus: guidedComparisonStoreId });
   if (comparedGlobusStore) return createSelectedStoreScope({
     globus: selectedGlobusStore.officialStoreId, globusCompare: comparedGlobusStore.officialStoreId
   });
+  if (publicRetailCatalogMode) return createSelectedStoreScope({});
   return createSelectedStoreScope({ magnit: selectedMagnitStore.shopCode,
     metro: selectedMetroStore.storeNumber, globus: selectedGlobusStore.officialStoreId });
 }
@@ -496,7 +534,10 @@ function compareSurfaceBasket(surfaceBasket) {
   }
   return comparisonPort.compare(surfaceBasket);
 }
-function comparisonAddressChanged({ guidedStoreId = null } = {}) {
+function comparisonAddressChanged({ guidedStoreId = null, exactSelection = null } = {}) {
+  if (publicRetailCatalogMode && exactSelection && createSelectedStoreScope(exactSelection).valid) {
+    setPlaceComparison(exactSelection);
+  }
   invalidateSavedCatalogComparison();
   guidedComparisonStoreId = guidedStoreId === selectedGlobusStore.officialStoreId ? guidedStoreId : null;
   comparisonAddressMode = "selected";
@@ -607,7 +648,7 @@ function manualCatalogListProduct(product) {
 function matchingBasketItemFor(product) {
   const reviewed = manualCatalogListProduct(product)
     ?? (product.basketProductId ? getReviewedRetailBasketProduct(product) : null);
-  const identity = reviewed && (reviewed.id === product.basketProductId || reviewed.id === product.id) ? reviewed : product;
+  const identity = reviewed && (reviewed.id === product.basketProductId || reviewed.id === product.id) ? reviewed : catalogNoteFor(product) ?? product;
   const existing = basket.getSnapshot().find((item) => item.id === identity.id);
   if (!existing) return null;
 
@@ -1213,6 +1254,7 @@ async function loadRetailCollections(categories) {
 
 function createCatalogProduct(product, live = true) {
   const options = {
+    listNote: publicRetailCatalogMode ? catalogNoteFor(product) : null,
     quantity: matchingBasketItemFor(product)?.quantity ?? 0,
     priceHint: live ? null : snapshotPriceHints.get(product.id),
     loadPhoto: loadProductPhoto,
@@ -1778,7 +1820,7 @@ function restoreRetailNavigationFromHistory({ initial = false, forceAddressReloa
   guidedComparisonStoreId = history.state?.checkniGuidedComparisonStoreId === selectedGlobusStore.officialStoreId
     ? selectedGlobusStore.officialStoreId : null;
   comparedGlobusStore = resolveGlobusComparisonPeer(selectedGlobusStore.officialStoreId,
-    history.state?.checkniGlobusCompareStoreId);
+    placeComparison === null ? history.state?.checkniGlobusCompareStoreId : placeComparison.globusCompare);
   if (restoredMagnitStore) selectedMagnitStore = restoredMagnitStore;
   if (restoredMetroStore?.onlinePickupStatus === "proven") {
     selectedMetroStore = restoredMetroStore;
@@ -1883,7 +1925,7 @@ function setupRetailBrowser() {
       onSelect: (store) => {
         selectedMagnitStore = store;
         comparedGlobusStore = null;
-        comparisonAddressChanged();
+        comparisonAddressChanged({exactSelection:{magnit:store.shopCode}});
         // The exact address picker is explicit consent, just like a nearby-store card.
         agreedNearbyStoreKey=JSON.stringify(['magnit','magnit-'+store.shopCode]);
         void selectRetailer("magnit");
@@ -1894,7 +1936,7 @@ function setupRetailBrowser() {
       onSelect: (store) => {
         selectedMetroStore = store;
         comparedGlobusStore = null;
-        comparisonAddressChanged();
+        comparisonAddressChanged({exactSelection:{metro:store.storeNumber}});
         void selectRetailer("metro");
       }
     });
@@ -1903,12 +1945,13 @@ function setupRetailBrowser() {
     globusStorePicker = createGlobusStorePicker({ officialStoreId: selectedGlobusStore.officialStoreId,
       onSelect: store => {
         selectedGlobusStore = store;
-        comparedGlobusStore = resolveGlobusComparisonPeer(store.officialStoreId, comparedGlobusStore?.officialStoreId);
-        comparisonAddressChanged(); void selectRetailer("globus");
+        comparedGlobusStore = placeComparison === null
+          ? resolveGlobusComparisonPeer(store.officialStoreId, comparedGlobusStore?.officialStoreId) : null;
+        comparisonAddressChanged({exactSelection:{globus:store.officialStoreId}}); void selectRetailer("globus");
       },
       onCompareSelect: store => {
         comparedGlobusStore = store;
-        comparisonAddressChanged();
+        comparisonAddressChanged({exactSelection:{globus:selectedGlobusStore.officialStoreId,...(store?{globusCompare:store.officialStoreId}:{})}});
         updateRetailHistory(retailBrowserState.path, { replace: true, retailerId: "globus" });
         renderRetailBrowser();
       }
@@ -1917,7 +1960,7 @@ function setupRetailBrowser() {
     weeklyRoute=createWeeklyRoute({getBasket:()=>basket.getSnapshot(),onChoosePeer:id=>{
       const peer=resolveGlobusComparisonPeer(selectedGlobusStore.officialStoreId,id);
       if(!peer)return;
-      comparedGlobusStore=peer;comparisonAddressChanged();
+      comparedGlobusStore=peer;comparisonAddressChanged({exactSelection:{globus:selectedGlobusStore.officialStoreId,globusCompare:peer.officialStoreId}});
       updateRetailHistory(retailBrowserState.path,{replace:true,retailerId:'globus'});renderRetailBrowser();
     },onApply:({rows,replace,expected})=>{
       if(!applyWeeklyBasket({basket,rows,replace,expected}))return false;
@@ -2380,6 +2423,7 @@ if(publicRetailCatalogMode){
     // action can use the newly selected catalogue instead of falling back to
     // the generic assistant.
     onInvalidate:()=>{agreedNearbyStoreKey=null;if(!basketProposalFlow.hasActiveGuidedShopping?.())basketProposalFlow.invalidate();renderBasketProposalState();},
+    onPlaceChange:customerPlaceChanged,
     onManualMap:()=>storesSection?.openNearbyMap(),
     onChoose:async(catalog,point,isCurrent)=>{
       if(catalog.retailerId==='globus'){
@@ -2394,7 +2438,8 @@ if(publicRetailCatalogMode){
         if(store?.onlinePickupStatus!=='proven')return false;
         selectedMetroStore=store;comparedGlobusStore=null;
       }else return false;
-      comparisonAddressChanged();
+      comparisonAddressChanged({exactSelection:catalog.retailerId==='globus'
+        ?{globus:selectedGlobusStore.officialStoreId}:{magnit:selectedMagnitStore.shopCode}});
       // The exact choice is consent even while the selected catalogue is loading.
       agreedNearbyStoreKey=JSON.stringify([catalog.retailerId,retailClientFor(catalog.retailerId)?.definition.storeId]);
       await selectRetailer(catalog.retailerId,{replaceHistory:true});
@@ -2796,13 +2841,36 @@ function createBetaIdentityPrompt() {
   return section;
 }
 
+function comparisonNeedsStore() {
+  return placeNeedsStore() || (publicRetailCatalogMode && !activeGuidedComparison() && !currentManualCatalogComparison()
+      && comparisonAddressMode !== 'live-example' && !currentComparisonStoreScope().valid);
+}
+
 function renderComparisonState({ focusResult = false } = {}) {
   const compareButton = document.querySelector("#compare-basket");
   const output = document.querySelector("#comparison-output");
   if (!compareButton || !output) return;
 
+  if (comparisonNeedsStore()) {
+    compareButton.disabled = true;
+    compareButton.setAttribute('aria-busy','false');
+    compareButton.textContent = 'Сначала выбери магазин';
+    output.classList.remove('saved-catalog-comparison');
+    const message = createComparisonMessage('Выбери магазин для корзины',
+      'Список сохранён. Выбери магазин, чтобы проверить цены для его адреса.');
+    const choose = document.createElement('button');
+    choose.type = 'button';
+    choose.textContent = 'К выбору магазина';
+    choose.addEventListener('click', () => {
+      document.dispatchEvent(new CustomEvent('checkni:shop-action',{detail:{action:'stores'}}));
+    });
+    message.append(choose);
+    output.replaceChildren(message);
+    return;
+  }
+
   const manual=currentManualCatalogComparison();
-  if(manual&&(!savedGuidedComparisonStore.read()||manual.kind!=='ready')) {
+  if(manual&&(activeGuidedComparison()?.version===3||!activeGuidedComparison()||manual.kind!=='ready')) {
     output.classList.add('saved-catalog-comparison');output.replaceChildren();
     const blocked=(basketProposalFlow.getUnresolvedNeeds?.().length??0)>0;
     compareButton.disabled=manual.kind!=='ready'||blocked;
@@ -2811,7 +2879,7 @@ function renderComparisonState({ focusResult = false } = {}) {
       ?'Сравнить Магнит и Перекрёсток':manual.kind==='choose_magnit'?'Сначала выбери Магнит':'Сначала проверь позиции списка';
     return;
   }
-  if (publicRetailCatalogMode && savedGuidedComparisonStore.read()) {
+  if (publicRetailCatalogMode && activeGuidedComparison()) {
     output.classList.add('saved-catalog-comparison');
     const loading=savedCatalogComparison?.status==='loading';
     const needsSelection=(basketProposalFlow.getUnresolvedNeeds?.().length??0)>0;
@@ -2933,6 +3001,7 @@ function renderComparisonState({ focusResult = false } = {}) {
 }
 
 async function handleCompare() {
+  if (comparisonNeedsStore()) { renderComparisonState(); return; }
   if (basketProposalFlow.getUnresolvedNeeds?.().length) {
     renderBasket();
     showToast('Для сравнения всей покупки сначала выбери оставшиеся товары.');
@@ -2955,6 +3024,10 @@ async function handleCompare() {
 // regular-price contract in both retailers.
 
 async function handleBetaLiveExample() {
+  if (placeNeedsStore()) {
+    showToast('Сначала выбери магазин, для которого нужно проверить цены.');
+    return;
+  }
   if (
     comparisonMode !== COMPARISON_MODE.OBSERVED
     || basket.getSnapshot().length !== 0
@@ -3003,7 +3076,7 @@ function renderBasket() {
   renderStoreMapSelection();
   const items = basket.getSnapshot();
   if(savedCatalogComparison&&(savedCatalogComparison.signature!==JSON.stringify(items)
-    ||savedCatalogComparison.requestKey!==JSON.stringify(savedGuidedComparisonStore.read())))invalidateSavedCatalogComparison();
+    ||savedCatalogComparison.requestKey!==JSON.stringify(activeGuidedComparison())))invalidateSavedCatalogComparison();
   renderBasketView(elements.basketContent, items, {
     onIncrement: (id) => {
       invalidateHybridForManualTakeover();
@@ -3026,7 +3099,7 @@ function renderBasket() {
     onCompare: () => {
       invalidateHybridForManualTakeover();
       if(currentManualCatalogComparison()?.kind==='ready')startManualCatalogComparison();
-      else if(publicRetailCatalogMode&&savedGuidedComparisonStore.read())void compareSavedGuidedBasket();else void handleCompare();
+      else if(publicRetailCatalogMode&&activeGuidedComparison())void compareSavedGuidedBasket();else void handleCompare();
     }
   });
   renderShoppingNeeds(elements.basketContent, basketProposalFlow.getShoppingNeeds?.() ?? [], basketProposalFlow.getUnresolvedNeeds?.() ?? [], {
@@ -3040,8 +3113,8 @@ function renderBasket() {
     products: basket.getSnapshot(),
     onLink: (lineId,product) => basketProposalFlow.linkNeed(lineId,product)
   });
-  if (items.length > 0 && comparisonMode === COMPARISON_MODE.OBSERVED
-      && !(publicRetailCatalogMode&&(savedGuidedComparisonStore.read()||currentManualCatalogComparison()))
+  if (items.length > 0 && comparisonMode === COMPARISON_MODE.OBSERVED && !placeNeedsStore()
+      && !(publicRetailCatalogMode&&(activeGuidedComparison()||currentManualCatalogComparison()))
       && (publicRetailCatalogMode || comparisonAddressMode === "live-example")) {
     const addresses = createSelectedComparisonStores(currentComparisonStoreScope(), {
       onEdit: publicRetailCatalogMode ? retailerId => {
@@ -3051,6 +3124,14 @@ function renderBasket() {
       } : undefined
     });
     if (addresses) elements.basketContent.append(addresses);
+    if (placeComparison?.magnit && currentManualCatalogComparison({ offerPair: true })?.kind === 'ready') {
+      const addPeer = document.createElement('button');
+      addPeer.type = 'button';
+      addPeer.className = 'secondary-button';
+      addPeer.textContent = 'Сравнить также с Перекрёстком';
+      addPeer.addEventListener('click', () => startManualCatalogComparison({ offerPair: true }));
+      elements.basketContent.append(addPeer);
+    }
   }
   renderComparisonState();
 }
@@ -3499,7 +3580,7 @@ window.addEventListener("popstate", () => {
     guidedComparisonStoreId = history.state?.checkniGuidedComparisonStoreId === selectedGlobusStore.officialStoreId
       ? selectedGlobusStore.officialStoreId : null;
     comparedGlobusStore = resolveGlobusComparisonPeer(selectedGlobusStore.officialStoreId,
-      history.state?.checkniGlobusCompareStoreId);
+      placeComparison === null ? history.state?.checkniGlobusCompareStoreId : placeComparison.globusCompare);
   }
   comparisonAddressMode = history.state?.checkniComparisonAddressMode === "live-example" ? "live-example" : "selected";
   renderStoreMapSelection();
@@ -3594,7 +3675,8 @@ try {
         const store = resolveGlobusMoscowRegionStore(point.officialStoreId);
         if (store?.priceStatus !== "verified") return;
         selectedGlobusStore = store;
-        comparedGlobusStore = resolveGlobusComparisonPeer(store.officialStoreId, comparedGlobusStore?.officialStoreId);
+        comparedGlobusStore = placeComparison === null
+          ? resolveGlobusComparisonPeer(store.officialStoreId, comparedGlobusStore?.officialStoreId) : null;
         retailerId = "globus";
       } else if (point.retailerId === "metro") {
         const store = resolveMetroMoscowRegionStore({ storeNumber: "10" });
@@ -3612,7 +3694,9 @@ try {
         comparedGlobusStore = null;
         retailerId = "magnit";
       } else return;
-      comparisonAddressChanged();
+      const exactSelection = retailerId === 'globus' ? {globus:selectedGlobusStore.officialStoreId}
+        : retailerId === 'metro' ? {metro:selectedMetroStore.storeNumber} : {magnit:selectedMagnitStore.shopCode};
+      comparisonAddressChanged({exactSelection});
       void selectRetailer(retailerId);
     } : undefined,
     onEditStore: publicRetailCatalogMode ? retailerId => {

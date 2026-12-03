@@ -121,10 +121,10 @@ export function createHoriCommerce({ document, main, shop, header, onOpenHory, o
     exactCards.replaceChildren();
     if (!pendingAddress) return;
     const options = [...pendingAddress.select.options].filter(option => option.value && !option.disabled);
-    for (const option of options.slice(0, 24)) {
+    for (const option of options.slice(0, 5)) {
       const card = node('button', 'pixel-store-address-choice'); card.type = 'button';
       card.dataset.storeId = option.value;
-      card.append(node('strong', '', option.textContent), node('small', '', 'Открыть каталог · дату цен покажем внутри'));
+      card.append(node('strong', '', option.textContent));
       card.addEventListener('click', () => {
         if (!pendingAddress) return;
         pendingAddress.select.value = option.value;
@@ -133,7 +133,7 @@ export function createHoriCommerce({ document, main, shop, header, onOpenHory, o
       exactCards.append(card);
     }
     if (!options.length) exactCards.append(node('p', '', 'Адрес не найден. Уточните город или улицу.'));
-    if (options.length > 24) exactCards.append(node('p', '', 'Показаны первые 24 адреса. Уточните город или улицу.'));
+    if (options.length > 5) exactCards.append(node('p', '', 'Для другого адреса введите город или улицу.'));
   }
   function showPendingPicker() {
     if (!pendingAddress) return;
@@ -162,12 +162,43 @@ export function createHoriCommerce({ document, main, shop, header, onOpenHory, o
     pickers.hidden = state.stage !== 'store';
     if (restoreFocus && sourceButton.isConnected) sourceButton.focus({ preventScroll: true });
   }
+  function openAddressChooser(retailerId, sourceButton) {
+    const pair = exactPickerIds[retailerId];
+    if (!pair) return;
+    const section = document.getElementById(pair[0]);
+    const select = document.getElementById(pair[1]);
+    const search = section?.querySelector('input[type="search"]');
+    if (!section || !select || !search) {
+      storeStatus.textContent = 'Выбор адреса временно недоступен. Попробуйте ещё раз.';
+      return;
+    }
+    closeAddressChooser();
+    pendingAddress = { retailerId, sourceButton, select, search, originalValue: select.value };
+    select.dataset.pixelOriginalAddress = select.value;
+    const name = sourceButton.querySelector('.retail-store-copy strong')?.textContent || retailerId;
+    chooserTitle.textContent = `Выберите адрес: ${name}`;
+    addressChooser.hidden = false;
+    storeSearch.hidden = true; storeStatus.hidden = true;
+    addressResults.hidden = true;
+    if (stores) stores.hidden = true;
+    chooserControls.append(pickers);
+    search.value = '';
+    search.dispatchEvent(new view.Event('input', { bubbles: true }));
+    showPendingPicker();
+    clearPendingSelection();
+    if (!watchedPickerSearches.has(search)) {
+      search.addEventListener('input', () => {
+        if (pendingAddress?.search === search) clearPendingSelection();
+      });
+      watchedPickerSearches.add(search);
+    }
+    addressChooser.scrollIntoView({ block: 'start', behavior: 'auto' });
+    search.focus({ preventScroll: true });
+  }
   chooserBack.addEventListener('click', () => closeAddressChooser({ restoreFocus: true }));
   document.addEventListener('checkni:shop-action', event => {
     if (event.detail?.action !== 'choose-address') return;
-    // A network does not identify a shop. Do not dump the entire address
-    // directory on a customer: return to the single place search instead.
-    focusAddress();
+    openAddressChooser(event.detail.retailerId, event.detail.sourceButton);
   });
 
   const location = node('button', 'hori-location pixel-location', '⌖ Москва и МО'); location.type = 'button';

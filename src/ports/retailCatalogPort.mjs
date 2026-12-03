@@ -603,6 +603,12 @@ function promoTruth(row, definition, nowMs = Date.now()) {
   });
 }
 
+// List notes carry no price, availability, or identity usable for offer matching.
+const catalogNotes = new WeakMap();
+export function catalogNoteFor(card) {
+  return catalogNotes.get(card) ?? null;
+}
+
 function normalizeRetailRow(row, retailer = "globus", options = {}) {
   const definition = resolveDefinition(retailer);
   if (
@@ -760,10 +766,14 @@ function normalizeRetailRow(row, retailer = "globus", options = {}) {
   };
   const scoped = !basketProduct && sourceScopedRetailListSelection(normalized);
   // Keep source units intact for the delivery identity gate. The list has its own unit.
-  return Object.freeze(scoped ? {...normalized,basketProductId:scoped.product.id,
+  const card = Object.freeze(scoped ? {...normalized,basketProductId:scoped.product.id,
     priceConditionLabel:scoped.card.priceConditionLabel
       +(scoped.card.retailerId==='perekrestok'&&scoped.card.catalogPurchaseBasis==='weighed-portion'
         ? ' · весовая порция; стоимость зависит от фактической массы' : '')} : normalized);
+  if (!card.basketProductId) {
+    catalogNotes.set(card, Object.freeze({id:'list:'+card.id, name:card.name, unit:card.unit}));
+  }
+  return card;
 }
 
 function normalizeRetailCategory(row, retailer = "globus") {

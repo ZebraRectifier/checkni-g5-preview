@@ -14,7 +14,7 @@ const cityCentres=new Map([
 const addressWords=value=>value.toLowerCase().replaceAll('ё','е').match(/[\p{L}\p{N}]+/gu)??[];
 
 export function createNearbyShopping({document=globalThis.document,port=createNearbyShoppingPort(),onChoose,onBuild,onManualMap,
-  onInvalidate=()=>{},geolocationOptions={},locationController}={}){
+  onInvalidate=()=>{},onPlaceChange=()=>{},geolocationOptions={},locationController}={}){
   const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
   const button=(text,fn)=>{const b=el('button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const root=el('section');root.id='nearby-shopping';root.className='nearby-shopping';root.setAttribute('aria-label','Магазины рядом и выбор места покупок');
@@ -41,7 +41,8 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
   const locate=button('Определить место',()=>{version++;geo.request();});locate.id='nearby-locate';
   const manual=button('На карте',()=>{document.dispatchEvent(new document.defaultView.CustomEvent('checkni:shop-action',{detail:{action:'address',target:'map'}}));onManualMap?.();});
   manual.setAttribute('aria-label','Выбрать точку на карте');
-  const clear=button('Убрать моё место',()=>{version++;geo.clear();position=null;pointName='';candidates.replaceChildren();results.replaceChildren();clearSelection();
+  const clear=button('Убрать моё место',()=>{version++;const hadPlace=Boolean(confirmedPosition);geo.clear();position=null;pointName='';candidates.replaceChildren();results.replaceChildren();clearSelection();
+    if(!hadPlace)onPlaceChange({unconfirmedRemoval:true});
     input.value='';saveAddressDraft();saveConfirmedPlace(null);port.clearAddressMemory?.();
     status.textContent='Место удалено. Можно указать другое.';});
   const radius=el('select');radius.id='nearby-radius';radius.setAttribute('aria-label','Радиус поиска магазинов');
@@ -72,6 +73,7 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
   panel.append(title,label,addressRow,locationActions,status,candidates,selection,results);
   const extra=el('details');extra.className='nearby-extra';extra.append(el('summary','Настроить поиск'),filters,networks,actions,privacy,note);panel.append(extra);root.append(openButton,panel);
   let position=null,pointName='',directory=null,version=0,limit=5,chosen=null,pendingPlaceLabel=null,region=null;
+  let confirmedPosition=null,confirmedLabel=null,cancellingDeviceLookup=false;
   function saveConfirmedPlace(place){
     try {
       const storage=document.defaultView.sessionStorage;
@@ -85,7 +87,7 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
       if(!saved || !input.value.trim() || saved.query!==input.value || typeof saved.label!=='string'
         || !Number.isFinite(saved.lat) || !Number.isFinite(saved.lon))return;
       position={lat:saved.lat,lon:saved.lon,source:'manual'};
-      pointName=saved.label;
+      pointName=saved.label;confirmedPosition=position;confirmedLabel=pointName;
       region=saved.region??null;
       if([...radius.options].some(option=>option.value===saved.radius))radius.value=saved.radius;
       if([...networks.children].some(chip=>chip.dataset.network===saved.network))network=saved.network;
@@ -148,7 +150,12 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
   async function searchAddress(){
     if(addressButton.disabled)return;
     const query=input.value.trim();if(query.length<3){status.textContent='Напиши город и улицу, адрес дома или название станции.';return;}
-    saveConfirmedPlace(null);geo.clear();const token=++version;clearSelection();position=null;candidates.replaceChildren();results.replaceChildren();addressButton.disabled=true;
+    // An address search is a draft until the user chooses a candidate.
+    if(geo.getSnapshot().status==='loading'){
+      cancellingDeviceLookup=true;
+      try{geo.clear();}finally{cancellingDeviceLookup=false;}
+    }
+    const token=++version;clearSelection();candidates.replaceChildren();results.replaceChildren();addressButton.disabled=true;
     status.textContent='Ищу адрес…';
     const [cityName,...streetParts]=query.split(',');
     const city=cityCentres.get(cityName.trim().toLowerCase().replace(/^г(?:\.\s*|\s+)/u,'').replace(/[.!]$/u,''));
@@ -204,9 +211,17 @@ export function createNearbyShopping({document=globalThis.document,port=createNe
       saveConfirmedPlace(pendingPlaceLabel && s.position.source==='manual'
         ? {query:input.value,label:pendingPlaceLabel,lat:s.position.lat,lon:s.position.lon,region} : null);
       if(s.position.source==='device'){region=null;pendingPlaceLabel=null;}
-      clearSelection();position=s.position;pointName=pendingPlaceLabel??(s.position.source==='manual'?'Точка на карте':`Моё место · точность ≈${Math.round(s.position.accuracyMeters)} м`);pendingPlaceLabel=null;limit=5;
+      clearSelection();
+      const label=pendingPlaceLabel;
+      position=s.position;pointName=label??(position.source==='manual'?'Точка на карте':`Моё место · точность ≈${Math.round(position.accuracyMeters)} м`);pendingPlaceLabel=null;limit=5;
+      const changed=!confirmedPosition||confirmedPosition.lat!==position.lat||confirmedPosition.lon!==position.lon||confirmedLabel!==label;
+      confirmedPosition=position;confirmedLabel=label;
+      if(changed)onPlaceChange();
       panel.hidden=false;openButton.setAttribute('aria-expanded','true');void renderResults();}
-    else if(s.status==='idle'){position=null;pointName='';results.replaceChildren();}
+    else if(s.status==='idle'&&!cancellingDeviceLookup){
+      position=null;pointName='';results.replaceChildren();
+      if(confirmedPosition){confirmedPosition=null;confirmedLabel=null;clearSelection();onPlaceChange();}
+    }
     else if(s.status!=='idle'){status.textContent=s.status==='denied'?'Не получилось определить место. Напиши адрес или выбери точку на карте.':'Место не определилось. Напиши адрес или выбери точку на карте.';}
   };
   const geo=locationController??createStoreGeolocation({...geolocationOptions,onChange:locationChanged});

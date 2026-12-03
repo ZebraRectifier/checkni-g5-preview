@@ -13,3 +13,8 @@
 .nearby-store-interactive .nearby-open-catalog { justify-self: start; }
 .nearby-store-interactive .nearby-open-catalog::after { content: ''; position: absolute; inset: 0; border-radius: 14px; }
 .nearby-store-interactive:focus-within { outline: 2px solid var(--accent,#7137c9); outline-offset: 2px; }
+
+/* The settings text must wrap inside the phone viewport when opened. */
+#nearby-shopping-panel,
+.nearby-extra[open] { grid-template-columns: minmax(0, 1fr); }
+.nearby-extra > * { min-width: 0; overflow-wrap: anywhere; }
