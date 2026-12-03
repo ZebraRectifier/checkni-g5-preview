@@ -288,7 +288,7 @@ jobs:
                 await check.locator('[data-pixel-action="stores"]').waitFor({state:"visible",timeout:30000});
                 await chooseStore(check,"#retail-store-card");
                 await details(check,true);
-                await check.locator("#nearby-shopping").getByRole("button",{name:"📍 Найти магазины рядом",exact:true}).click();
+                await check.locator("#nearby-shopping").getByRole("button",{name:"Найти магазины рядом",exact:true}).click();
                 const beforeGeo = await check.evaluate(() => window.__checkniGeoProbe.calls);
                 await check.locator("#nearby-locate").click();
                 await check.waitForFunction(before => window.__checkniGeoReady(before), beforeGeo, {timeout:15000});
