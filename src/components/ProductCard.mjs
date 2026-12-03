@@ -20,6 +20,7 @@ export function isAddLimitReached(quantity) {
 
 export function createProductCard(product, {
   quantity = 0,
+  listNote = null,
   onAdd,
   priceHint = null,
   loadPhoto = null
@@ -185,7 +186,7 @@ export function createProductCard(product, {
   const button = document.createElement("button");
   const focusKey = productAddFocusKey(product.id);
   const reviewedProduct = retailObservation ? getReviewedRetailBasketProduct(product) : null;
-  const displayOnly = product.catalogDisplayOnly === true
+  const displayOnly = !listNote && product.catalogDisplayOnly === true
     && (!reviewedProduct || product.basketProductId !== reviewedProduct.id);
   const atLimit = isAddLimitReached(quantity);
 
@@ -212,14 +213,14 @@ export function createProductCard(product, {
   } else {
     button.setAttribute(
       "aria-label",
-      `Добавить ${product.name}, ${product.unit}, в корзину`
+      listNote ? `Добавить ${listNote.name}, ${listNote.unit}, в список без цены` : `Добавить ${product.name}, ${product.unit}, в корзину`
     );
   }
 
   button.addEventListener("click", () => {
     if (displayOnly || atLimit) return;
 
-    onAdd(reviewedProduct ?? product);
+    onAdd(listNote ?? reviewedProduct ?? product);
     focusByKey(document, focusKey);
   });
 

@@ -84,6 +84,12 @@ jobs:
           timeout --foreground 5m npx playwright test --config=playwright.weekly.config.mjs --timeout=45000 \
             test/e2e/catalog-access-recovery.spec.mjs \
             --grep 'a successful empty address lookup keeps the search guidance instead of reporting a service outage'
+      - name: Verify explicit address and list-only journeys in supported releases
+        working-directory: ${{ steps.prepare.outputs.workspace }}
+        run: |
+          if [[ -f test/e2e/catalog-list-note.spec.mjs ]]; then
+            npx playwright test --config=playwright.weekly.config.mjs test/e2e/{catalog-list-note,basket-place-change,pixel-explicit-address}.spec.mjs
+          fi
       - name: Preserve failure diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

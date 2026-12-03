@@ -39,7 +39,7 @@ export function createPixelProductCard(product, options = {}) {
     close.addEventListener('click', () => dialog.close());
     const addFromDialog = document.createElement('button');
     addFromDialog.type = 'button';
-    addFromDialog.textContent = 'Добавить в корзину';
+    addFromDialog.textContent = options.listNote ? 'В список без цены' : 'Добавить в корзину';
     addFromDialog.disabled = add.disabled || add.getAttribute('aria-disabled') === 'true';
     addFromDialog.addEventListener('click', () => {
       if (!addFromDialog.disabled) add.click();
@@ -80,6 +80,12 @@ export function createPixelProductCard(product, options = {}) {
   } else {
     // aria-label retains the full, established product-and-pack identity.
     add.textContent = '+';
+    if (options.listNote) {
+      const note = document.createElement('small');
+      note.className = 'product-unit';
+      note.textContent = 'В список без цены';
+      body.insertBefore(note, add);
+    }
     add.title = add.getAttribute('aria-label') || 'Добавить в список';
     if (quantity > 0 && typeof options.onRemoveOne === 'function') {
       const remove = document.createElement('button');
