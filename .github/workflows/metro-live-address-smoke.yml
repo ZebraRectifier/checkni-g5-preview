@@ -127,7 +127,7 @@ jobs:
               files: ["src/app.mjs", "src/components/ProductCard.mjs", "src/ports/retailCatalogPort.mjs", "src/catalog/reviewedRetailBasket.mjs", "src/catalog/perekrestokReviewedList.mjs", "src/catalog/sourceScopedRetailList.mjs", "src/data/metroMoscowRegionStores.mjs"]
             });
             const runtimePrefix = "./" + runtime.prefix;
-            const { createRetailCatalogClient } = await import(runtimePrefix + "src/ports/retailCatalogPort.mjs");
+            const { createRetailCatalogClient, catalogNoteFor } = await import(runtimePrefix + "src/ports/retailCatalogPort.mjs");
             const { getReviewedRetailBasketProduct } = await import(runtimePrefix + "src/catalog/reviewedRetailBasket.mjs");
             const browser = await chromium.launch({
               headless: true,
@@ -197,8 +197,24 @@ jobs:
               assert(current, "Exact METRO observation missing from its proven pickup binding");
               const identity = getReviewedRetailBasketProduct(current);
               const allowed = Boolean(identity && current.basketProductId === identity.id);
-              assert(await card.locator(".add-button").isDisabled() === !allowed,
-                "METRO add action must follow pinned list admission, including freshness");
+              const note = catalogNoteFor(current);
+              const add = card.locator(".add-button");
+              assert(await add.isEnabled() === Boolean(allowed || note),
+                "METRO add action must match this exact catalogue row");
+              if (note) {
+                assert(!allowed && !current.basketProductId && note.id === "list:" + current.id
+                  && note.name === current.name && note.unit === current.unit
+                  && Object.keys(note).sort().join(",") === "id,name,unit",
+                  "An unreviewed METRO SKU can only supply a price-free note");
+                assert(catalogNoteFor(JSON.parse(JSON.stringify(current))) === null,
+                  "A saved copy cannot grant catalogue admission");
+                await add.click();
+                const saved = await page.evaluate(id => JSON.parse(localStorage.getItem("checkni.surface.basket.v1"))
+                  .find(row => row.id === id), note.id);
+                assert(saved && saved.name === note.name && saved.unit === note.unit && saved.quantity === 1
+                  && Object.keys(saved).sort().join(",") === "id,name,quantity,unit",
+                  "The saved note must retain its pack without persisting an offer");
+              }
               assert(await card.locator(".product-observed-at").getAttribute("datetime") === current.observedAt,
                 "METRO card observation date differs from the exact source row");
               if (current.sourceListOnly) assert(identity.id === current.id,
