@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {selectStore,openStoreDetails,expectNoOverflow} from './helpers/pixel-surface.mjs';
+import {selectStore,openStoreDetails,openBasket,expectNoOverflow} from './helpers/pixel-surface.mjs';
 import {readFile} from 'node:fs/promises';
 const weeklyRows=JSON.parse(await readFile(new URL('../../tests/fixtures/weekly-route.json',import.meta.url),'utf8'));
 
@@ -18,6 +18,9 @@ async function setup(page,baseURL,state){
   if(slow)await new Promise(resolve=>setTimeout(resolve,3100));
   const now=Date.now(),at=new Date(now-(state.mode==='stale'?7200000:1000)).toISOString();
   let rows=['5011','5020'].includes(id)?weeklyRows[id].map(x=>({...x,observed_at:at,snapshot_collected_at:at,price_minor:x.price_minor+(id==='5020'?500:0)})):[];
+  if(state.peerDelta&&id==='5020'){
+   rows=rows.map(row=>({...row,price_minor:row.price_minor-500+(state.peerDelta[row.source_product_id]??0)}));
+  }
   // The observed source subset can omit packs outside the visible recipe.
   rows=rows.filter(x=>!['000000000000495119_ST','000000000000322766_ST'].includes(x.source_product_id));
   if(state.mode==='old-bread-missing')rows=rows.filter(x=>x.source_product_id!=='000000000000257140_ST');
@@ -198,4 +201,54 @@ test('adding selected lines preserves an existing unpriced product until the use
  const replaced=await page.evaluate(()=>JSON.parse(localStorage.getItem('checkni.surface.basket.v1')));
  expect(replaced).toHaveLength(9);expect(replaced.some(p=>p.id==='globus-weekly-oats-31053')).toBe(false);
  await expectNoOverflow(page);
+});
+
+
+test('address comparison explains only changed packs and clears the previous result on a new address',async({page,baseURL})=>{
+ const state={mode:'fresh',peerDelta:{'000000000000086176_ST':7600}};
+ await setup(page,baseURL,state);
+ const section=page.locator('#weekly-route'),breakdown=section.locator('#weekly-route-difference');
+ await breakdown.locator('summary').click();
+ await expect(breakdown).toContainText(/Медведково.*76,00.₽ дороже.*Красногорск/u);
+ await expect(breakdown.getByRole('listitem')).toHaveCount(1);
+ await expect(breakdown.getByRole('listitem')).toContainText(/Масло подсолнечное Altero Golden.*× 1.*\+76,00.₽/u);
+ await expect(breakdown).toContainText('9 из 10 поз.');
+ await section.getByRole('button',{name:'Добавить и сравнить',exact:true}).click();
+ const result=page.getByLabel('Результат по наблюдаемым ценам');
+ await expect(result).toContainText('10 из 10 позиций');
+ const saved=await page.evaluate(()=>localStorage.getItem('checkni.surface.basket.v1'));
+ await page.locator('#back-to-shop').click();
+ await page.locator('#globus-store-address').selectOption('5020');
+ await expect(breakdown).toBeHidden();
+ await expect(section.locator('#weekly-route-total')).toBeEmpty();
+ await openBasket(page);
+ await expect(result).toHaveCount(0);
+ expect(await page.evaluate(()=>localStorage.getItem('checkni.surface.basket.v1'))).toBe(saved);
+ await page.locator('#back-to-shop').click();
+ const open=section.getByRole('button',{name:'🥘 Корзина на неделю для троих',exact:true});
+ if(await open.getAttribute('aria-expanded')==='false')await open.click();
+ await section.getByRole('button',{name:'Сравнить с Глобус Красногорск',exact:true}).click();
+ await breakdown.locator('summary').click();
+ await expect(breakdown).toContainText(/Красногорск.*76,00.₽ дешевле.*Медведково/u);
+ await expect(breakdown.getByRole('listitem')).toContainText(/−76,00.₽/u);
+ await expectNoOverflow(page);
+});
+
+test('equal totals can include offsetting pack prices and a stale refresh hides the breakdown',async({page,baseURL})=>{
+ const state={mode:'fresh',peerDelta:{'000000000000086176_ST':600,'000000000000026730_ST':-100}};
+ await setup(page,baseURL,state);
+ const section=page.locator('#weekly-route'),breakdown=section.locator('#weekly-route-difference');
+ await breakdown.getByText('Почему суммы совпали?').click();
+ await expect(breakdown.getByRole('listitem')).toHaveCount(2);
+ await expect(breakdown.getByRole('listitem').filter({hasText:'Молоко'})).toContainText(/× 6.*−6,00.₽/u);
+ await expect(breakdown).toContainText('8 из 10 поз.');
+ state.peerDelta={};
+ await section.getByRole('button',{name:'Проверить цены ещё раз'}).click();
+ await expect(breakdown).toContainText('10 из 10 поз.');
+ await expect(breakdown.getByRole('listitem')).toHaveCount(0);
+ state.mode='stale';
+ await section.getByRole('button',{name:'Проверить цены ещё раз'}).click();
+ await expect(section.locator('#weekly-route-status')).toContainText('не хватает свежих цен');
+ await expect(breakdown).toBeHidden();
+ await expect(breakdown.getByRole('listitem')).toHaveCount(0);
 });

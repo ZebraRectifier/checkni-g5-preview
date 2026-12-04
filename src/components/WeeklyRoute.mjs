@@ -1,7 +1,7 @@
 import { WEEKLY_ROUTE_STORE_IDS } from '../catalog/weeklyRouteProducts.mjs';
 import { WEEKLY_BASKET_RECIPE } from '../catalog/weeklyBasketRecipe.mjs';
 import { createRetailCatalogClient } from '../ports/retailCatalogPort.mjs';
-import { quoteWeeklyRoute, proposeWeeklyRiceBreakfast } from '../core/weeklyRoute.mjs';
+import { quoteWeeklyRoute, proposeWeeklyRiceBreakfast, weeklyAddressDifference } from '../core/weeklyRoute.mjs';
 const money=n=>Number.isSafeInteger(n)?new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n/100):'Нет цены';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const PRICE_READ_TIMEOUT_MS=15000;
@@ -28,6 +28,9 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
  const details=el('details'),summary=el('summary',`Состав и количество · ${count} продуктов`);details.id='weekly-route-products';summary.style.minHeight='44px';
  details.open=globalThis.matchMedia?.('(min-width:760px)').matches??true;details.append(summary,list);
  const total=el('p');total.id='weekly-route-total';
+ const difference=el('details');difference.id='weekly-route-difference';difference.hidden=true;
+ const differenceSummary=el('summary','Почему суммы отличаются?');
+ const differenceBody=el('div');difference.append(differenceSummary,differenceBody);
  const apply=el('button','Добавить и сравнить');apply.type='button';apply.className='primary-button';apply.disabled=true;
  const replaceLabel=el('label');const replace=el('input');replace.id='weekly-route-replace';replace.type='checkbox';replaceLabel.append(replace,document.createTextNode(' Заменить текущий список этой корзиной'));
  const refresh=el('button','Проверить цены ещё раз');refresh.type='button';refresh.className='text-button';refresh.style.minHeight='44px';
@@ -37,7 +40,7 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
  breakfast.append(breakfastText,breakfastAction);
  const draftWarning=el('p','Не удалось сохранить состав и количества шаблона. До перезагрузки можно продолжить.');
  draftWarning.id='weekly-route-draft-warning';draftWarning.hidden=true;draftWarning.setAttribute('role','status');
- panel.append(heading,addressDetails,intro,peerAction,status,gaps,breakfast,total,replaceLabel,apply,details,draftWarning,refresh);root.append(open,panel);
+ panel.append(heading,addressDetails,intro,peerAction,status,gaps,breakfast,total,difference,replaceLabel,apply,details,draftWarning,refresh);root.append(open,panel);
  let store=null,peer=null,key='',version=0,opened=false,loading=false,cards=[],peerCards=[],loaded=false,expected=[],applyRejected=false;
  const quantities={},rowNodes=[];let storage;try{storage=globalThis.localStorage;const raw=JSON.parse(storage?.getItem('checkni.weekly-route.quantities.v1')??'{}');for(const p of WEEKLY_BASKET_RECIPE){const q=raw[p.id];if(Number.isInteger(q)&&q>=1&&q<=99)quantities[p.id]=q;}}catch{/* Optional draft storage. */}
  const allIds=WEEKLY_BASKET_RECIPE.map(p=>p.id),selected=new Set(allIds);
@@ -113,6 +116,25 @@ export function createWeeklyRoute({onChoosePeer,onApply,getBasket,createClient=c
    ?(selectedCount<count?`${selectedCount} из ${selectedCount} выбранных позиций шаблона имеют цены свежее часа в обоих магазинах. Наличие не подтверждено.`:`${count} из ${count} цен свежее часа в обоих магазинах. Наличие не подтверждено.`)
    :!loaded?'Нажми «Проверить цены ещё раз».':'Для выбранных позиций пока не хватает свежих цен: '+missingProductCount+` из ${selectedCount}. Старые цены не участвуют в сравнении.`);
   total.textContent=ready?`${store.name}: ${money(a.knownSubtotalMinor)} · ${peer.name}: ${money(b.knownSubtotalMinor)}`:'';
+  const breakdown=ready?weeklyAddressDifference(a,b,store.officialStoreId,peer.officialStoreId):null;
+  difference.hidden=!breakdown;
+  differenceBody.replaceChildren();
+  if(breakdown){
+   const {deltaMinor,changed,unchangedCount}=breakdown;
+   differenceSummary.textContent=deltaMinor===0?'Почему суммы совпали?':'Почему суммы отличаются?';
+   differenceBody.append(el('p',deltaMinor===0?'Суммы выбранных товаров совпали.'
+    :`В магазине «${peer.name}» эта корзина на ${money(Math.abs(deltaMinor))} ${deltaMinor>0?'дороже':'дешевле'}, чем в магазине «${store.name}».`));
+   if(changed.length){
+    const changes=el('ul');
+    for(const line of changed){
+     const sign=line.deltaMinor>0?'+':'−';
+     changes.append(el('li',`${line.name}, ${line.unit} × ${line.quantity} — ${sign}${money(Math.abs(line.deltaMinor))}`));
+    }
+    if(deltaMinor===0)differenceBody.append(el('p',`Изменения в магазине «${peer.name}» относительно магазина «${store.name}» компенсируют друг друга.`));
+    differenceBody.append(changes);
+   }
+   if(unchangedCount)differenceBody.append(el('p',`По одной цене в обоих магазинах: ${unchangedCount} из ${a.lines.length} поз.`));
+  }else difference.open=false;
   const linesById=new Map(a.lines.map(line=>[line.product.id,line]));
   for(const [i,p] of WEEKLY_BASKET_RECIPE.entries()){
    const included=selected.has(p.id),line=linesById.get(p.id);

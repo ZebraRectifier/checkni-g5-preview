@@ -48,3 +48,30 @@ export function quoteWeeklyRoute(cards,quantities={},nowMs=Date.now(),selectedPr
   ready:selectionValid&&quote.complete&&quote.allRecent&&quote.basket.length===products.length,
   missingProductIds:quote.lines.flatMap(line=>!line.addable||line.freshness!=='recent'?[line.product.id]:[])};
 }
+
+// Both quotes come from quoteWeeklyRoute, which admits the reviewed pack and
+// the regular price for each selected recipe item in canonical recipe order.
+export function weeklyAddressDifference(first, second, firstStoreId, secondStoreId) {
+  if (!first.ready || !second.ready || !Number.isSafeInteger(first.knownSubtotalMinor)
+      || !Number.isSafeInteger(second.knownSubtotalMinor) || firstStoreId === secondStoreId
+      || !first.lines.length || first.lines.length !== second.lines.length) return null;
+
+  const changed = [];
+  for (const [index, line] of first.lines.entries()) {
+    const other = second.lines[index];
+    const sku = line.card.sourceProductId;
+    if (line.product.id !== other.product.id || line.quantity !== other.quantity
+        || line.card.id !== `retail:globus:globus-store-${firstStoreId}:${sku}`
+        || other.card.id !== `retail:globus:globus-store-${secondStoreId}:${sku}`) return null;
+
+    const deltaMinor = other.lineTotalMinor - line.lineTotalMinor;
+    if (deltaMinor !== 0) changed.push({
+      name: line.product.name, unit: line.product.unit, quantity: line.quantity, deltaMinor
+    });
+  }
+  return {
+    deltaMinor: second.knownSubtotalMinor - first.knownSubtotalMinor,
+    changed,
+    unchangedCount: first.lines.length - changed.length
+  };
+}
