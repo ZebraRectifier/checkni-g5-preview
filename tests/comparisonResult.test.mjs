@@ -335,7 +335,7 @@ test("insufficient observed result remains explicit and mock-free", () => {
     {
       kind: "insufficient-coverage",
       title: "Недостаточно данных для «дешевле»",
-      note: "Пока нет полного реального покрытия корзины. MOCK-цены сюда не подставляем.",
+      note: "Для части товаров пока нет подтверждённых цен. Когда появятся цены на всю корзину, здесь будут суммы по магазинам.",
       confirmedCandidates: []
     }
   );
