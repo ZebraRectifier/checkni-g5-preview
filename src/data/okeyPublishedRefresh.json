@@ -1,7 +1,7 @@
 {
-  "status": "unavailable",
-  "lastAttemptAt": "2026-12-04T01:20:28.470Z",
+  "status": "blocked",
+  "lastAttemptAt": "2026-12-05T08:14:03.796Z",
   "sourceUrl": "https://mos.proshoper.ru/actions/okej/moskva/",
   "scope": "third-party-moscow-city-promotion-not-exact-store",
-  "reason": "no_verified_published_prices"
+  "reason": "source_challenge"
 }
